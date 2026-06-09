@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="ko" class="h-full">
+ <head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>1-2반 추억4컷</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/lucide@0.263.0/dist/umd/lucide.min.js"></script>
+  <script src="/_sdk/element_sdk.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Gaegu:wght@400;700&amp;display=swap" rel="stylesheet">
+  <style>
+    * { font-family: 'Gaegu', cursive; }
+    .frame-preview { transition: all 0.3s; }
+    .frame-preview:hover { transform: scale(1.05); }
+    .selected-frame { ring: 3px; transform: scale(1.08); }
+  </style>
+  <style>body { box-sizing: border-box; }</style>
+  <script src="/_sdk/data_sdk.js" type="text/javascript"></script>
+ <script src="/_sdk/telemetry_sdk.js"></script></head>
+ <body class="h-full">
+  <div id="app" class="h-full w-full bg-gradient-to-br from-pink-100 via-yellow-50 to-blue-100 overflow-auto"><!-- Step 1: Camera -->
+   <div id="step1" class="flex flex-col items-center p-4">
+    <h1 id="title" class="text-3xl font-bold text-pink-600 mb-4">📸 1-2반 추억4컷</h1>
+    <div class="relative rounded-2xl overflow-hidden shadow-xl mb-4 bg-black" style="max-width:480px; width:100%;">
+     <video id="video" autoplay playsinline class="w-full rounded-2xl"></video>
+     <div id="countdown" class="absolute inset-0 flex items-center justify-center text-white text-8xl font-bold hidden" style="background:rgba(0,0,0,0.4);"></div>
+     <div id="flash" class="absolute inset-0 bg-white opacity-0 pointer-events-none transition-opacity duration-100"></div>
+    </div>
+    <p id="photoCount" class="text-lg text-gray-600 mb-2">촬영: 0 / 6</p><button id="startBtn" onclick="startAutoCapture()" class="bg-pink-500 hover:bg-pink-600 text-white text-xl font-bold px-8 py-3 rounded-full shadow-lg transition-all"> 🎬 자동촬영 시작 </button>
+    <canvas id="canvas" class="hidden"></canvas>
+   </div><!-- Step 2: Select 4 photos -->
+   <div id="step2" class="hidden flex flex-col items-center p-4">
+    <h2 class="text-2xl font-bold text-purple-600 mb-2">4장을 선택하세요!</h2>
+    <p id="selectCount" class="text-lg text-gray-500 mb-3">선택: 0 / 4</p>
+    <div id="photoGrid" class="grid grid-cols-3 gap-3 max-w-lg w-full mb-4"></div><button id="nextBtn" onclick="goToStep3()" class="bg-purple-500 hover:bg-purple-600 text-white text-xl font-bold px-8 py-3 rounded-full shadow-lg disabled:opacity-40 disabled:cursor-not-allowed" disabled>다음 →</button>
+   </div><!-- Step 3: Frame & Caption -->
+   <div id="step3" class="hidden flex flex-col items-center p-4">
+    <h2 class="text-2xl font-bold text-blue-600 mb-3">프레임 &amp; 문구 선택</h2>
+    <p class="text-lg font-bold text-gray-700 mb-2">🎨 프레임 색상</p>
+    <div id="frameColors" class="flex gap-3 mb-4 flex-wrap justify-center"></div>
+    <p class="text-lg font-bold text-gray-700 mb-2">✏️ 하단 문구</p>
+    <div id="captions" class="flex gap-2 mb-4 flex-wrap justify-center"></div><button onclick="generateFinal()" class="bg-blue-500 hover:bg-blue-600 text-white text-xl font-bold px-8 py-3 rounded-full shadow-lg">완성하기 🎉</button>
+   </div><!-- Step 4: Result -->
+   <div id="step4" class="hidden flex flex-col items-center p-4">
+    <h2 class="text-2xl font-bold text-green-600 mb-3">완성! 🥳</h2>
+    <canvas id="finalCanvas" class="rounded-2xl shadow-2xl mb-4" style="max-width:360px; width:100%;"></canvas><button onclick="downloadImage()" class="bg-green-500 hover:bg-green-600 text-white text-xl font-bold px-8 py-3 rounded-full shadow-lg">📥 다운로드</button> <button onclick="resetAll()" class="mt-3 text-gray-500 underline text-lg">처음부터 다시하기</button>
+   </div>
+  </div>
+  <script>
+  const defaultConfig = { page_title: '1-2반 추억4컷' };
+
+  window.elementSdk.init({
+    defaultConfig,
+    onConfigChange: async (config) => {
+      document.getElementById('title').textContent = '📸 ' + (config.page_title || defaultConfig.page_title);
+    },
+    mapToCapabilities: (config) => ({
+      recolorables: [],
+      borderables: [],
+      fontEditable: undefined,
+      fontSizeable: undefined
+    }),
+    mapToEditPanelValues: (config) => new Map([
+      ['page_title', config.page_title || defaultConfig.page_title]
+    ])
+  });
+
+  let photos = [];
+  let selectedPhotos = [];
+  let selectedFrame = '#FF6B9D';
+  let selectedCaption = '사이좋은 우리';
+  let capturing = false;
+
+  const frames = ['#FF6B9D','#7C3AED','#2563EB','#059669','#F59E0B','#1F2937'];
+  const captionOptions = ['사이좋은 우리','우리 만난지 100일','best friend','우리는 1-2반'];
+
+  // Init camera
+  async function initCamera() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640, height: 480 } });
+      document.getElementById('video').srcObject = stream;
+    } catch(e) {
+      console.error(e);
+    }
+  }
+  initCamera();
+
+  function startAutoCapture() {
+    if (capturing) return;
+    capturing = true;
+    photos = [];
+    updatePhotoCount();
+    document.getElementById('startBtn').disabled = true;
+    document.getElementById('startBtn').textContent = '촬영 중...';
+    captureSequence(0);
+  }
+
+  function captureSequence(idx) {
+    if (idx >= 6) {
+      capturing = false;
+      document.getElementById('startBtn').disabled = false;
+      document.getElementById('startBtn').textContent = '🎬 자동촬영 시작';
+      showStep2();
+      return;
+    }
+    // countdown 5 seconds
+    let sec = 5;
+    const cd = document.getElementById('countdown');
+    cd.classList.remove('hidden');
+    cd.textContent = sec;
+    const timer = setInterval(() => {
+      sec--;
+      if (sec <= 0) {
+        clearInterval(timer);
+        cd.classList.add('hidden');
+        takePhoto();
+        updatePhotoCount();
+        setTimeout(() => captureSequence(idx + 1), 500);
+      } else {
+        cd.textContent = sec;
+      }
+    }, 1000);
+  }
+
+  function takePhoto() {
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    canvas.width = video.videoWidth || 640;
+    canvas.height = video.videoHeight || 480;
+    canvas.getContext('2d').drawImage(video, 0, 0);
+    photos.push(canvas.toDataURL('image/jpeg', 0.9));
+    // flash
+    const flash = document.getElementById('flash');
+    flash.style.opacity = '1';
+    setTimeout(() => flash.style.opacity = '0', 150);
+  }
+
+  function updatePhotoCount() {
+    document.getElementById('photoCount').textContent = `촬영: ${photos.length} / 6`;
+  }
+
+  function showStep2() {
+    document.getElementById('step1').classList.add('hidden');
+    document.getElementById('step2').classList.remove('hidden');
+    const grid = document.getElementById('photoGrid');
+    grid.innerHTML = '';
+    photos.forEach((src, i) => {
+      const div = document.createElement('div');
+      div.className = 'relative cursor-pointer rounded-xl overflow-hidden shadow border-4 border-transparent transition-all';
+      div.innerHTML = `<img src="${src}" class="w-full h-auto"><div class="absolute top-1 right-1 w-7 h-7 rounded-full bg-white/80 flex items-center justify-center text-sm font-bold hidden check">✓</div>`;
+      div.onclick = () => toggleSelect(i, div);
+      grid.appendChild(div);
+    });
+  }
+
+  function toggleSelect(idx, el) {
+    const ci = selectedPhotos.indexOf(idx);
+    if (ci > -1) {
+      selectedPhotos.splice(ci, 1);
+      el.classList.remove('border-pink-500');
+      el.querySelector('.check').classList.add('hidden');
+    } else if (selectedPhotos.length < 4) {
+      selectedPhotos.push(idx);
+      el.classList.add('border-pink-500');
+      el.querySelector('.check').classList.remove('hidden');
+    }
+    document.getElementById('selectCount').textContent = `선택: ${selectedPhotos.length} / 4`;
+    document.getElementById('nextBtn').disabled = selectedPhotos.length !== 4;
+  }
+
+  function goToStep3() {
+    document.getElementById('step2').classList.add('hidden');
+    document.getElementById('step3').classList.remove('hidden');
+    // render frame options
+    const fc = document.getElementById('frameColors');
+    fc.innerHTML = '';
+    frames.forEach(c => {
+      const btn = document.createElement('button');
+      btn.className = 'w-12 h-12 rounded-full shadow-lg border-4 transition-all frame-preview';
+      btn.style.background = c;
+      btn.style.borderColor = c === selectedFrame ? '#000' : 'transparent';
+      btn.onclick = () => {
+        selectedFrame = c;
+        fc.querySelectorAll('button').forEach(b => b.style.borderColor = 'transparent');
+        btn.style.borderColor = '#000';
+      };
+      fc.appendChild(btn);
+    });
+    // render captions
+    const cap = document.getElementById('captions');
+    cap.innerHTML = '';
+    captionOptions.forEach(t => {
+      const btn = document.createElement('button');
+      btn.className = 'px-4 py-2 rounded-full text-lg font-bold transition-all ' + (t === selectedCaption ? 'bg-blue-500 text-white' : 'bg-white text-gray-700 border');
+      btn.textContent = t;
+      btn.onclick = () => {
+        selectedCaption = t;
+        cap.querySelectorAll('button').forEach(b => { b.className = 'px-4 py-2 rounded-full text-lg font-bold transition-all bg-white text-gray-700 border'; });
+        btn.className = 'px-4 py-2 rounded-full text-lg font-bold transition-all bg-blue-500 text-white';
+      };
+      cap.appendChild(btn);
+    });
+  }
+
+  function generateFinal() {
+    document.getElementById('step3').classList.add('hidden');
+    document.getElementById('step4').classList.remove('hidden');
+    const canvas = document.getElementById('finalCanvas');
+    const padding = 24;
+    const gap = 12;
+    const photoW = 300;
+    const photoH = 225;
+    const captionH = 60;
+    const totalW = photoW + padding * 2;
+    const totalH = padding + (photoH + gap) * 4 - gap + captionH + padding;
+    canvas.width = totalW;
+    canvas.height = totalH;
+    const ctx = canvas.getContext('2d');
+
+    // background frame
+    ctx.fillStyle = selectedFrame;
+    ctx.fillRect(0, 0, totalW, totalH);
+
+    // draw 4 photos
+    let loaded = 0;
+    selectedPhotos.forEach((pi, i) => {
+      const img = new Image();
+      img.onload = () => {
+        const y = padding + i * (photoH + gap);
+        ctx.drawImage(img, padding, y, photoW, photoH);
+        loaded++;
+        if (loaded === 4) drawCaption(ctx, totalW, totalH, captionH, padding);
+      };
+      img.src = photos[pi];
+    });
+  }
+
+  function drawCaption(ctx, w, h, captionH, padding) {
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.fillRect(padding, h - captionH - padding + 12, w - padding * 2, captionH - 4);
+    ctx.fillStyle = '#333';
+    ctx.font = 'bold 24px Gaegu, cursive';
+    ctx.textAlign = 'center';
+    ctx.fillText(selectedCaption, w / 2, h - padding - 10);
+  }
+
+  function downloadImage() {
+    const canvas = document.getElementById('finalCanvas');
+    const link = document.createElement('a');
+    link.download = '1-2반_추억4컷.png';
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+  }
+
+  function resetAll() {
+    photos = [];
+    selectedPhotos = [];
+    selectedFrame = '#FF6B9D';
+    selectedCaption = '사이좋은 우리';
+    document.getElementById('step4').classList.add('hidden');
+    document.getElementById('step1').classList.remove('hidden');
+    updatePhotoCount();
+  }
+
+  lucide.createIcons();
+</script>
+ <script>(function(){function c(){var b=a.contentDocument||a.contentWindow.document;if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a08dd9af4f94d3ef',t:'MTc4MDk4NDEzOA=='};var a=document.createElement('script');a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</html>
